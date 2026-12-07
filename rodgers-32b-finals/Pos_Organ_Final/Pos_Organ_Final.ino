@@ -101,7 +101,7 @@ void setup() {
   memset(currentState, 0, sizeof(currentState));
   memset(debounceCount, 0, sizeof(debounceCount));
   for (int i = 0; i < numKeys; i++) {
-    pinMode(posNotesNotes[i], INPUT_PULLUP);
+    pinMode(posNotes[i], INPUT_PULLUP);
   }
   Wire.begin(SLAVE_ADDRESS);
   Wire.onRequest(requestEvent);
