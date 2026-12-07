@@ -4,6 +4,8 @@
 // MIDI
 #define NOTE_ON_CMD   0x94   // channel 5
 #define NOTE_OFF_CMD  0x84
+#define BUTTON_ON_CMD   0x95   // channel 6, on their own channel
+#define BUTTON_OFF_CMD  0x85
 #define NOTE_VELOCITY 127
 
 const int midiSerialRate = 31250;
@@ -126,16 +128,23 @@ void loop() {
     }
   }
 
-  // ----- Buttons / pistons (unchanged) -----
+  // ----- Buttons / pistons as note on/off -----
   for (int buttonCounter = 0; buttonCounter < numButtons; buttonCounter++) {
-    if ((digitalRead(buttons[buttonCounter]) == LOW) && !buttonPressed[buttonCounter]) {
+    bool pressed = (digitalRead(buttons[buttonCounter]) == LOW);
+
+    if (pressed && !buttonPressed[buttonCounter]) {
       buttonPressed[buttonCounter] = true;
-      Serial1.write(0xB0);
-      Serial1.write(buttonToMidiMap[buttonCounter]);
-      Serial1.write(1);
-    } else if ((digitalRead(buttons[buttonCounter]) == HIGH) && buttonPressed[buttonCounter]) {
+      // Note-on on channel 6
+      Serial1.write(BUTTON_ON_CMD);
+      Serial1.write(buttonToMidiMap[buttonCounter]); // note number
+      Serial1.write(NOTE_VELOCITY);
+    }
+    else if (!pressed && buttonPressed[buttonCounter]) {
       buttonPressed[buttonCounter] = false;
-      // no release message in original – leave as-is
+      // Note-off
+      Serial1.write(BUTTON_OFF_CMD);
+      Serial1.write(buttonToMidiMap[buttonCounter]);
+      Serial1.write(0);
     }
   }
 
