@@ -100,7 +100,7 @@ const int DEBOUNCE_THRESHOLD = 3;
 
 void setup() {
   for (int i = 0; i < numKeys; i++) {
-    pinMode(greatNotes[i], INPUT_PULLUP);
+    pinMode(swNotes[i], INPUT_PULLUP);
   }
   Wire.begin(SLAVE_ADDRESS);
   Wire.onRequest(requestEvent);
@@ -114,7 +114,7 @@ void loop() {
 
 void scanKeys() {
   for (int i = 0; i < numKeys; i++) {
-    bool raw = (digitalRead(greatNotes[i]) == LOW);
+    bool raw = (digitalRead(swNotes[i]) == LOW);
     if (raw == bitRead(currentState[i/8], i%8)) {
       if (debounceCount[i] < 255) debounceCount[i]++;
     } else {
