@@ -1,21 +1,32 @@
-// Code for the pos keyboard. Each key wire is plugged into pins on an ATMEGA. 
-// All the input pins are set to INPUT_PULLUP so that they will normally read HIGH.
-// When a key is pressed, it connects the pin to ground so that it will read LOW.
-// This code is for a slave board, it sends the notes that have been pressed and released.
-// If a key is newly pressed, it will queue a number, 1xx (xx being the note number) to be
-// sent. If newly released, it will queue xx to be sent. (Ex: if key 36 (c2) is pressed, it will 
-// queue 136 to be sent to the master board.) The master board then takes those raw numbers 
-// and turns them into MIDI signals and sends them to the MIDI port.
+/*
+ * Slave keyboard scanner (Positif)
+ * Address: change SLAVE_ADDRESS below (1 = Great, 2 = Positif 3 = Swell)
+ *
+ * Each key is wired to its own pin and uses INPUT_PULLUP.
+ * Pressed = LOW (key grounds the pin), released = HIGH.
+ *
+ * The board continuously scans all keys, applies simple debounce,
+ * and maintains an 8-byte bitmask of the current key state
+ * (bit set = key down, bit clear = key up). 61 keys fit in 8 bytes.
+ *
+ * When the master requests data, this board simply sends the full
+ * 8-byte state. The master compares it to the previous state and
+ * generates the appropriate MIDI note-on / note-off messages.
+ *
+ * This state-based approach is resilient: a missed I2C packet
+ * is automatically corrected on the next successful poll.
+ *
+ * Base note for this manual: 36 (C2). Adjust lowestNote if needed.
+ */
 
-#include <QueueArray.h>
 #include <Wire.h>
-volatile byte numNotesToSend;
-// this decides what note the leftmost key will sound
-const int lowestNote = 36;
-// how many keys
-const int numKeys = 61;
 
-// @todo: generate this with a constructor
+const int lowestNote = 36;
+const int numKeys = 61;
+const int SLAVE_ADDRESS = 2;
+const int REPORT_SIZE = 8;          // 64 bits
+
+
 const int c2Pin = A0;  
 const int c2SharpPin = A1;
 const int d2Pin = A2;
@@ -79,98 +90,42 @@ const int a6SharpPin = 10;
 const int b6Pin = 11;
 const int c7Pin = 12;  
 
-
-// @todo: generate this with a constructor
 const int posNotes[numKeys] = {c2Pin, c2SharpPin, d2Pin, d2SharpPin, e2Pin, f2Pin, f2SharpPin, g2Pin, g2SharpPin, a2Pin, a2SharpPin, b2Pin, c3Pin, c3SharpPin, d3Pin, d3SharpPin, e3Pin, f3Pin, f3SharpPin, g3Pin, g3SharpPin, a3Pin, a3SharpPin, b3Pin, c4Pin, c4SharpPin, d4Pin, d4SharpPin, e4Pin, f4Pin, f4SharpPin, g4Pin, g4SharpPin, a4Pin, a4SharpPin, b4Pin, c5Pin, c5SharpPin, d5Pin, d5SharpPin, e5Pin, f5Pin, f5SharpPin, g5Pin, g5SharpPin, a5Pin, a5SharpPin, b5Pin, c6Pin, c6SharpPin, d6Pin, d6SharpPin, e6Pin, f6Pin, f6SharpPin, g6Pin, g6SharpPin, a6Pin, a6SharpPin, b6Pin, c7Pin};
 
-boolean keyPressed[numKeys];
-byte keyToMidiMap[numKeys];
 
-//start the FIFO array with the QueueArray Library to keep track of the data to transmit to the master board.
-QueueArray <byte> queue;
+byte currentState[REPORT_SIZE];
+byte debounceCount[numKeys];
+const int DEBOUNCE_THRESHOLD = 3;
 
-
-void setup()
-{
-  int note = lowestNote;
-
-  for(int i = 0; i < numKeys; i++)
-  {
-    keyPressed[i] = false;
-    keyToMidiMap[i] = note;
-    note++;
+void setup() {
+  for (int i = 0; i < numKeys; i++) {
+    pinMode(greatNotes[i], INPUT_PULLUP);
   }
-  
-  //go through all the input pins for the great notes and set them to INPUT_PULLUP, so when it connects to ground it will trigger
-  for (int i = 0; i < numKeys; i++) 
-  {
-    pinMode(posNotes[i], INPUT_PULLUP);
-  }
-  //Start wire transmission ability and assign this slave board to the address 1.
-  Wire.begin(2);
-  //When the master board asks for a transmission, run the requestEvent function
-  Wire.onRequest(requestEvent);  
-  Wire.onReceive (receiveEvent);
+  Wire.begin(SLAVE_ADDRESS);
+  Wire.onRequest(requestEvent);
+  // optional: Wire.setClock(100000);
 }
 
+void loop() {
+  scanKeys();
+  delay(5);   // tune between 2–10 ms
+}
 
-void loop()
-{
-  for (int noteCounter = 0; noteCounter < numKeys; noteCounter++) {
-    //if the key has been pressed and it was not pressed before, send the note on message and set keyPressed to true
-    if ((digitalRead(posNotes[noteCounter]) == LOW) && (keyPressed[noteCounter] == false))
-    {
-      keyPressed[noteCounter] = true;
-      noteOn(noteCounter);
+void scanKeys() {
+  for (int i = 0; i < numKeys; i++) {
+    bool raw = (digitalRead(greatNotes[i]) == LOW);
+    if (raw == bitRead(currentState[i/8], i%8)) {
+      if (debounceCount[i] < 255) debounceCount[i]++;
+    } else {
+      debounceCount[i] = 0;
     }
-    //if the key is released and it was held before, send note off and set keyPressed to false
-    else if ((digitalRead(posNotes[noteCounter]) == HIGH) && (keyPressed[noteCounter] == true))
-    {
-      keyPressed[noteCounter] = false;
-      noteOff(noteCounter);
+    if (debounceCount[i] >= DEBOUNCE_THRESHOLD) {
+      if (raw) bitSet(currentState[i/8], i%8);
+      else     bitClear(currentState[i/8], i%8);
     }
   }
-  delay(10);
 }
 
-void noteOn(int noteNum)
-{
-  byte sendThis = 100 + (keyToMidiMap[noteNum]);
-  queue.enqueue(sendThis);
+void requestEvent() {
+  Wire.write(currentState, REPORT_SIZE);
 }
-
-void noteOff(int noteNum)
-{
-  byte sendThis = (keyToMidiMap[noteNum]);
-  queue.enqueue(sendThis);
-}
-
-volatile byte command;
-volatile bool wantLength;
-
-// called by interrupt service routine when incoming data arrives
-void receiveEvent (int howMany)
- {
-   command = Wire.read (); 
-   wantLength = true;
- }  // end of receiveEvent
-
-//This transmits the pressed notes to the master board  
-void requestEvent() 
-{
-  if (wantLength)
-  {
-    numNotesToSend = queue.count();
-    Wire.write ((byte) (numNotesToSend & 7));
-    wantLength = false;
-    return;
-  }
-  byte myResponse [numNotesToSend];
-  for(int i = 0; i < numNotesToSend; i++)
-  {
-    myResponse[i] = queue.dequeue();
-  } 
-  Wire.write ((const byte *) myResponse, numNotesToSend & 7); 
-}  
-
-
