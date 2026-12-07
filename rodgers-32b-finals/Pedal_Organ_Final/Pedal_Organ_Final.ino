@@ -269,9 +269,23 @@ void sendStateChanges(int slaveIndex, int midiChannel, int baseNote) {
 }
 
 void sendAllNotesOff() {
-  for (int ch = 0; ch < 5; ch++) {
-    Serial1.write(0xB0 + ch);
-    Serial1.write(123);
-    Serial1.write(0);
+  // Explicit note-offs (more reliable than CC 123 on some simulators)
+  for (int ch = 0; ch < 5; ch++) {          // channels 1–5
+    byte noteOffCmd = 0x80 + ch;
+    for (int note = 0; note < 128; note++) {
+      Serial1.write(noteOffCmd);
+      Serial1.write(note);
+      Serial1.write(0);
+    }
+  }
+
+  // Also clear the master’s idea of slave state
+  // so the next poll doesn’t re-trigger notes that are still held
+  memset(slaveStates, 0, sizeof(slaveStates));
+  memset(prevSlaveStates, 0, sizeof(prevSlaveStates));
+
+  // Optional: clear local pedal state too
+  for (int i = 0; i < NUM_KEYS; i++) {
+    keyPressed[i] = false;
   }
 }
