@@ -98,12 +98,13 @@ byte debounceCount[numKeys];
 const int DEBOUNCE_THRESHOLD = 3;
 
 void setup() {
+  memset(currentState, 0, sizeof(currentState));
+  memset(debounceCount, 0, sizeof(debounceCount));
   for (int i = 0; i < numKeys; i++) {
     pinMode(greatNotes[i], INPUT_PULLUP);
   }
   Wire.begin(SLAVE_ADDRESS);
   Wire.onRequest(requestEvent);
-  // optional: Wire.setClock(100000);
 }
 
 void loop() {
@@ -113,15 +114,21 @@ void loop() {
 
 void scanKeys() {
   for (int i = 0; i < numKeys; i++) {
-    bool raw = (digitalRead(greatNotes[i]) == LOW);
-    if (raw == bitRead(currentState[i/8], i%8)) {
+    bool raw = (digitalRead(greatNotes[i]) == LOW);  // true = pressed
+    int byteIndex = i / 8;
+    int bitIndex  = i % 8;
+    bool accepted = bitRead(currentState[byteIndex], bitIndex);
+
+    if (raw != accepted) {
+      // different from what we currently believe → count the difference
       if (debounceCount[i] < 255) debounceCount[i]++;
+      if (debounceCount[i] >= DEBOUNCE_THRESHOLD) {
+        if (raw) bitSet(currentState[byteIndex], bitIndex);
+        else     bitClear(currentState[byteIndex], bitIndex);
+        debounceCount[i] = 0;
+      }
     } else {
-      debounceCount[i] = 0;
-    }
-    if (debounceCount[i] >= DEBOUNCE_THRESHOLD) {
-      if (raw) bitSet(currentState[i/8], i%8);
-      else     bitClear(currentState[i/8], i%8);
+      debounceCount[i] = 0;  // stable, reset counter
     }
   }
 }

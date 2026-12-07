@@ -229,12 +229,8 @@ void handleRightExpression() {
 
 // ---------- New slave state protocol ----------
 void queryKeyboardState(int slaveAddress, int midiChannel) {
-  Wire.beginTransmission(slaveAddress);
-  Wire.write(1);                 // optional command byte
-  Wire.endTransmission();
-
+  // Just request the 8 bytes. No preceding write needed.
   if (Wire.requestFrom(slaveAddress, 8) != 8) {
-    // Serial.print(F("I2C fail slave ")); Serial.println(slaveAddress);
     return;
   }
 
@@ -243,7 +239,7 @@ void queryKeyboardState(int slaveAddress, int midiChannel) {
     slaveStates[idx][i] = Wire.read();
   }
 
-  sendStateChanges(idx, midiChannel, 36);   // base note – change if a manual starts elsewhere
+  sendStateChanges(idx, midiChannel, 36);
   memcpy(prevSlaveStates[idx], slaveStates[idx], 8);
 }
 
