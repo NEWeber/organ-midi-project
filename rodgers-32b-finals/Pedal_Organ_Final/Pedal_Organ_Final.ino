@@ -19,7 +19,7 @@ const int numButtons = 7;
 
 // @todo: generate this with an object constructor
 const int c2Pin = 22;  
-const int c2SharpPin = 23;
+const int c2SharpPin = 10; //Fix for bad wire, old wire stll on D23
 const int d2Pin = 24;
 const int d2SharpPin =  25;
 const int e2Pin = 26;  
@@ -36,7 +36,7 @@ const int d3Pin = 36;
 const int d3SharpPin =  37;
 const int e3Pin = 38;  
 const int f3Pin = 39;
-const int f3SharpPin = 40;
+const int f3SharpPin = 9; //Fix for bad wire, old wire stll on D40
 const int g3Pin =  41;
 const int g3SharpPin = 42;  
 const int a3Pin = 43;
