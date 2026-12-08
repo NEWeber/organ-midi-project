@@ -73,7 +73,17 @@ const int buttons[numButtons] = {
   button4Pin, button5Pin, button6Pin
 };
 
-boolean buttonPressed[numButtons];
+// ---- Debounce ----
+const unsigned int DEBOUNCE_MS = 25;   // 15–30 ms; raise if it still double-fires
+
+struct DebouncedInput {
+  uint8_t  pin;
+  bool     stable;        // debounced state: true = pressed
+  bool     raw;           // most recent raw sample
+  uint32_t rawChangedAt;  // millis() when raw last changed
+};
+
+DebouncedInput dbButtons[numButtons];
 byte buttonToMidiMap[numButtons];
 
 // Expression
@@ -96,9 +106,14 @@ void setup() {
 
   for (int i = 0; i < numButtons; i++) {
     pinMode(buttons[i], INPUT_PULLUP);
-    buttonPressed[i] = false;
     buttonToMidiMap[i] = i + 3;
+  
+    dbButtons[i].pin          = buttons[i];
+    dbButtons[i].stable       = false;
+    dbButtons[i].raw          = false;
+    dbButtons[i].rawChangedAt = millis();
   }
+  
 
   pinMode(leftExpressionPin, INPUT);
   pinMode(rightExpressionPin, INPUT);
@@ -129,24 +144,20 @@ void loop() {
   }
 
   // ----- Buttons / pistons as note on/off -----
-  for (int buttonCounter = 0; buttonCounter < numButtons; buttonCounter++) {
-    bool pressed = (digitalRead(buttons[buttonCounter]) == LOW);
-
-    if (pressed && !buttonPressed[buttonCounter]) {
-      buttonPressed[buttonCounter] = true;
-      // Note-on on channel 6
-      Serial1.write(BUTTON_ON_CMD);
-      Serial1.write(buttonToMidiMap[buttonCounter]); // note number
-      Serial1.write(NOTE_VELOCITY);
+  for (int i = 0; i < numButtons; i++) {
+    bool pressed;
+    if (debounceEdge(dbButtons[i], pressed)) {
+      if (pressed) {
+        Serial1.write(BUTTON_ON_CMD);
+        Serial1.write(buttonToMidiMap[i]);
+        Serial1.write(NOTE_VELOCITY);
+      } else {
+        Serial1.write(BUTTON_OFF_CMD);
+        Serial1.write(buttonToMidiMap[i]);
+        Serial1.write(0);
+      }
     }
-    else if (!pressed && buttonPressed[buttonCounter]) {
-      buttonPressed[buttonCounter] = false;
-      // Note-off
-      Serial1.write(BUTTON_OFF_CMD);
-      Serial1.write(buttonToMidiMap[buttonCounter]);
-      Serial1.write(0);
-    }
-  }
+  }  
 
   // ----- Expression pedals (unchanged) -----
   handleLeftExpression();
@@ -293,4 +304,21 @@ void sendAllNotesOff() {
   for (int i = 0; i < NUM_KEYS; i++) {
     keyPressed[i] = false;
   }
+}
+
+// Call once per loop(). Returns true exactly once per confirmed edge.
+bool debounceEdge(DebouncedInput &in, bool &pressedOut) {
+  bool nowRaw = (digitalRead(in.pin) == LOW);   // INPUT_PULLUP, active low
+
+  if (nowRaw != in.raw) {
+    in.raw = nowRaw;
+    in.rawChangedAt = millis();                 // restart the settle timer
+  }
+
+  if (in.raw != in.stable && (millis() - in.rawChangedAt) >= DEBOUNCE_MS) {
+    in.stable = in.raw;                         // contact has been quiet long enough
+    pressedOut = in.stable;
+    return true;
+  }
+  return false;
 }
