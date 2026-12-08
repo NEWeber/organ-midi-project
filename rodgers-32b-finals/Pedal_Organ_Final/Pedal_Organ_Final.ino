@@ -8,11 +8,30 @@
 #define BUTTON_OFF_CMD  0x85
 #define NOTE_VELOCITY 127
 
-const int midiSerialRate = 31250;
-
 // Pedal keys
 #define LOWEST_NOTE 36
 #define NUM_KEYS    32
+
+// ============ Expression pedals ============
+struct ExpressionPedal {
+  uint8_t  pin;
+  uint8_t  cc;
+  int      rawMin;     // measured: pedal fully back
+  int      rawMax;     // measured: pedal fully forward
+  int      filt;       // EMA state, raw units
+  int      lastOut;    // last transmitted 7-bit value; -1 = none yet
+  uint32_t lastSentAt;
+};
+
+ExpressionPedal leftExpr  = { A0, 1, 284, 698, 0, -1, 0 };
+ExpressionPedal rightExpr = { A1, 2, 340, 639, 0, -1, 0 };
+
+const uint8_t  CC_DEADBAND   = 1;    // 7-bit counts; ~2.4 ADC counts on the right pedal
+const uint16_t CC_MIN_GAP_MS = 8;    // ≤125 msgs/sec per pedal
+const uint8_t  EMA_SHIFT     = 2;    // alpha = 1/4
+const uint8_t  CC_CHANNEL    = 0;    // 0 = MIDI channel 1
+
+const int midiSerialRate = 31250;
 
 // Your existing pin list
 const int c2Pin = 22;
@@ -86,12 +105,6 @@ struct DebouncedInput {
 DebouncedInput dbButtons[numButtons];
 byte buttonToMidiMap[numButtons];
 
-// Expression
-const int leftExpressionPin  = A0;
-const int rightExpressionPin = A1;
-int leftExpressionPedal  = -1;
-int rightExpressionPedal = -1;
-
 // ----- New state tracking for the three slaves -----
 byte slaveStates[3][8];
 byte prevSlaveStates[3][8];
@@ -115,8 +128,8 @@ void setup() {
   }
   
 
-  pinMode(leftExpressionPin, INPUT);
-  pinMode(rightExpressionPin, INPUT);
+  beginExpression(leftExpr);
+  beginExpression(rightExpr);
 
   memset(slaveStates, 0, sizeof(slaveStates));
   memset(prevSlaveStates, 0, sizeof(prevSlaveStates));
@@ -160,15 +173,17 @@ void loop() {
   }  
 
   // ----- Expression pedals (unchanged) -----
-  handleLeftExpression();
-  handleRightExpression();
+  handleExpression(leftExpr);
+  handleExpression(rightExpr);
 
-  // ----- Query the three keyboard slaves (NEW) -----
-  queryKeyboardState(1, 1);   // slave 1 → MIDI channel 1
-  queryKeyboardState(2, 2);   // slave 2 → MIDI channel 2
-  queryKeyboardState(3, 3);   // slave 3 → MIDI channel 3
-
-  delay(5);   // small breathing room; tune as needed
+  static uint8_t tick = 0;
+  if (++tick >= 3) {
+    tick = 0;
+    queryKeyboardState(1, 1);
+    queryKeyboardState(2, 2);
+    queryKeyboardState(3, 3);
+  }
+  delay(2);
 }
 
 // ---------- Local pedal MIDI ----------
@@ -184,67 +199,32 @@ void localNoteOff(int noteNum) {
   Serial1.write(0);            // velocity 0 is cleaner for note-off
 }
 
-// ---------- Expression helpers (extracted from original for clarity) ----------
-void handleLeftExpression() {
-  int raw = analogRead(leftExpressionPin);
-  int newVal;
-  if      (raw < 284) newVal = 0;
-  else if (raw < 353) newVal = 1;
-  else if (raw < 422) newVal = 2;
-  else if (raw < 491) newVal = 3;
-  else if (raw < 560) newVal = 4;
-  else if (raw < 629) newVal = 5;
-  else if (raw < 698) newVal = 6;
-  else                newVal = 7;
-
-  if (newVal != leftExpressionPedal) {
-    byte ccVal = 0;
-    switch (newVal) {
-      case 0: ccVal = 0;   break;
-      case 1: ccVal = 21;  break;
-      case 2: ccVal = 42;  break;
-      case 3: ccVal = 63;  break;
-      case 4: ccVal = 80;  break;
-      case 5: ccVal = 97;  break;
-      case 6: ccVal = 114; break;
-      case 7: ccVal = 127; break;
-    }
-    Serial1.write(0xB0);
-    Serial1.write(1);
-    Serial1.write(ccVal);
-    leftExpressionPedal = newVal;
-  }
+void beginExpression(ExpressionPedal &p) {
+  pinMode(p.pin, INPUT);
+  p.filt       = analogRead(p.pin);
+  p.lastOut    = -1;
+  p.lastSentAt = 0;
 }
 
-void handleRightExpression() {
-  int raw = analogRead(rightExpressionPin);
-  int newVal;
-  if      (raw < 340) newVal = 0;
-  else if (raw < 390) newVal = 1;
-  else if (raw < 440) newVal = 2;
-  else if (raw < 490) newVal = 3;
-  else if (raw < 540) newVal = 4;
-  else if (raw < 590) newVal = 5;
-  else if (raw < 639) newVal = 6;
-  else                newVal = 7;
+void handleExpression(ExpressionPedal &p) {
+  int raw = analogRead(p.pin);
 
-  if (newVal != rightExpressionPedal) {
-    byte ccVal = 0;
-    switch (newVal) {
-      case 0: ccVal = 0;   break;
-      case 1: ccVal = 21;  break;
-      case 2: ccVal = 42;  break;
-      case 3: ccVal = 63;  break;
-      case 4: ccVal = 80;  break;
-      case 5: ccVal = 97;  break;
-      case 6: ccVal = 114; break;
-      case 7: ccVal = 127; break;
-    }
-    Serial1.write(0xB0);
-    Serial1.write(2);
-    Serial1.write(ccVal);
-    rightExpressionPedal = newVal;
-  }
+  p.filt += (raw - p.filt) >> EMA_SHIFT;          // smooth
+
+  int out = map(p.filt, p.rawMin, p.rawMax, 0, 127);
+  out = constrain(out, 0, 127);
+
+  if (p.lastOut >= 0 && abs(out - p.lastOut) < CC_DEADBAND) return;
+
+  uint32_t now = millis();
+  if (p.lastOut >= 0 && (now - p.lastSentAt) < CC_MIN_GAP_MS) return;
+
+  Serial1.write(0xB0 | CC_CHANNEL);
+  Serial1.write(p.cc);
+  Serial1.write(out);
+
+  p.lastOut    = out;
+  p.lastSentAt = now;
 }
 
 // ---------- New slave state protocol ----------
